@@ -1,0 +1,8 @@
+# 本機資料與雜項 Local data / misc
+*.log
+.DS_Store
+node_modules/
+# 注意: firebase-config.js 的 Web apiKey 本來就是公開的（靠 Firestore Rules 保護），
+# 可以 commit。真正的密鑰（service account 等）絕對不要放進這個 repo。
+# The Firebase web apiKey is public by design (protected by Firestore rules);
+# never commit service-account keys or other real secrets.

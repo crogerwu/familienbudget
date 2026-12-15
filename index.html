@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>家庭預算 · Family Budget · Familienbudget</title>
+<link rel="stylesheet" href="styles.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="title-wrap">
+    <h1>🏠 家庭預算 <span class="tri">Family Budget · Familienbudget</span></h1>
+    <p class="subtitle">預算 vs 實際 · Budget vs Actual · Budget vs Ist</p>
+  </div>
+  <div class="top-actions">
+    <span id="authArea"></span>
+    <button id="themeToggle" class="icon-btn" title="深色/淺色 Dark/Light Dunkel/Hell" aria-label="Toggle theme">🌙</button>
+  </div>
+</header>
+
+<div id="modeBanner" class="banner" role="status"></div>
+
+<nav class="tabs" aria-label="Views">
+  <button data-view="dashboard" class="tab active">📊 儀表板<br><small>Dashboard · Übersicht</small></button>
+  <button data-view="stats" class="tab">🥧 統計<br><small>Statistics · Statistik</small></button>
+  <button data-view="add" class="tab">➕ 新增<br><small>Add · Hinzufügen</small></button>
+  <button data-view="history" class="tab">🧾 紀錄<br><small>History · Verlauf</small></button>
+  <button data-view="settlement" class="tab">🤝 分攤<br><small>Settlement · Abrechnung</small></button>
+</nav>
+
+<main>
+  <!-- ============ DASHBOARD ============ -->
+  <section id="view-dashboard" class="view active">
+    <div class="toolbar card">
+      <label>月份 Month Monat
+        <input type="month" id="monthPicker">
+      </label>
+      <div class="summary-grid" id="summaryGrid"></div>
+    </div>
+    <div class="charts-row">
+      <div class="card chart-card"><h3>BUDGET VS IST <small>（支出 Ausgaben）</small></h3><canvas id="chartBudgetIst" height="260"></canvas></div>
+      <div class="card chart-card"><h3>ÜBERSICHT <small>總覽 Overview</small></h3><canvas id="chartOverview" height="260"></canvas></div>
+    </div>
+    <p class="hint">預算欄可直接修改，依月份儲存 · Budgets are editable per month · Budget pro Monat editierbar. IST 由該月紀錄自動加總 · IST auto-sums this month's records.</p>
+    <div id="budgetBlocks" class="blocks-grid"></div>
+  </section>
+
+  <!-- ============ STATISTICS (legacy 食衣住行育樂) ============ -->
+  <section id="view-stats" class="view">
+    <div class="toolbar card">
+      <div class="seg" id="periodSeg">
+        <button data-period="day">日 Day Tag</button>
+        <button data-period="week">週 Week Woche</button>
+        <button data-period="month" class="active">月 Month Monat</button>
+        <button data-period="year">年 Year Jahr</button>
+      </div>
+      <label>基準日 Anchor Stichtag <input type="date" id="anchorDate"></label>
+    </div>
+    <div class="charts-row">
+      <div class="card chart-card"><h3>食衣住行育樂 <small>Pie · Kreisdiagramm</small></h3><canvas id="chartPie" height="260"></canvas></div>
+      <div class="card chart-card"><h3>食衣住行趨勢 <small>Trend · Verlauf</small></h3><canvas id="chartLine" height="260"></canvas></div>
+    </div>
+    <div class="card">
+      <h3>樞紐表 Pivot Table · Pivottabelle <small>（分類 × 付款人，EUR）</small></h3>
+      <div class="table-wrap"><table id="pivotTable" class="data-table"></table></div>
+    </div>
+    <div id="legacySections"></div>
+  </section>
+
+  <!-- ============ ADD / EDIT ============ -->
+  <section id="view-add" class="view">
+    <form id="recordForm" class="card form-card">
+      <h3 id="formTitle">新增紀錄 · Add Record · Eintrag hinzufügen</h3>
+      <input type="hidden" id="f-id">
+      <div class="form-grid">
+        <label>商家/說明 Merchant/Beschreibung *
+          <input id="f-merchant" required placeholder="REWE, Netflix, Gehalt…">
+        </label>
+        <label>日期 Date Datum *
+          <input type="date" id="f-date" required>
+        </label>
+        <label>金額 Amount Betrag *
+          <input type="number" id="f-amount" step="0.01" min="0" required placeholder="0.00">
+        </label>
+        <label>幣別 Currency Währung
+          <select id="f-currency">
+            <option value="EUR" selected>EUR €</option>
+            <option value="CHF">CHF</option>
+            <option value="TWD">TWD NT$</option>
+          </select>
+        </label>
+        <label>預算區塊 Bereich (Budget block)
+          <select id="f-bereich"></select>
+        </label>
+        <label>預算分類 Kategorie (Budget category)
+          <select id="f-kategorie"></select>
+        </label>
+        <label>生活分類 食衣住行育樂 (Legacy group)
+          <select id="f-legacy"></select>
+        </label>
+        <label>分攤 Split Aufteilung
+          <select id="f-split">
+            <option value="shared" selected>共同 Shared Gemeinsam (50/50)</option>
+            <option value="personal">個人 Personal Persönlich</option>
+          </select>
+        </label>
+      </div>
+
+      <fieldset class="payer-field">
+        <legend>付款人 Payer Zahler</legend>
+        <label class="payer rose"><input type="radio" name="payer" value="rose"> 🌸 Rose</label>
+        <label class="payer roger"><input type="radio" name="payer" value="roger" checked> 🔵 Roger</label>
+        <label class="payer shared"><input type="radio" name="payer" value="shared"> 🟢 共同 Shared Gemeinsam</label>
+      </fieldset>
+
+      <label class="full">備註 Note Notiz
+        <input id="f-note" placeholder="optional">
+      </label>
+
+      <div class="items-box">
+        <div class="items-head">
+          <strong>明細項目 Items Positionen</strong>
+          <button type="button" id="addItemBtn" class="small-btn">＋ 項目 Item</button>
+        </div>
+        <div id="itemsList"></div>
+        <p class="hint">項目可留空 · Items may be blank · Positionen optional</p>
+      </div>
+
+      <div class="photo-box">
+        <label>收據照片 Receipt photo Belegfoto（拍照或相簿 camera/gallery）
+          <input type="file" id="f-photo" accept="image/*">
+        </label>
+        <img id="photoPreview" alt="" hidden>
+        <div class="photo-actions">
+          <button type="button" id="extractBtn" class="small-btn">🤖 AI 辨識填入 Extract</button>
+          <span class="hint" id="extractHint"></span>
+        </div>
+      </div>
+
+      <div class="form-actions">
+        <button type="submit" class="primary-btn" id="saveBtn">💾 儲存 Save Speichern</button>
+        <button type="button" id="cancelEditBtn" class="small-btn" hidden>取消編輯 Cancel Abbrechen</button>
+      </div>
+    </form>
+
+    <div class="card settings-card">
+      <h3>⚙️ 設定 Settings Einstellungen</h3>
+      <label class="full">收據辨識端點 Extraction endpoint (optional)
+        <input id="endpointInput" placeholder="https://your-server.example/extract">
+      </label>
+      <p class="hint">前端不能放 API 金鑰。設定你自己的後端端點後，照片會 POST 過去並預期回傳 JSON {merchant,date,currency,amount,category,items} 自動填入。未設定時請手動輸入（不假裝 OCR）。<br>
+      No API key can live in the frontend. Point this at your own backend; it receives the image and should return JSON. Without it, enter data manually.</p>
+      <div class="form-actions">
+        <button type="button" id="saveEndpointBtn" class="small-btn">儲存端點 Save endpoint</button>
+        <button type="button" id="clearDemoBtn" class="small-btn danger">🧹 清除範例資料 Clear demo data</button>
+        <button type="button" id="exportBtn" class="small-btn">⬇️ 匯出 JSON Export</button>
+        <label class="small-btn file-label">⬆️ 匯入 JSON Import <input type="file" id="importInput" accept="application/json" hidden></label>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ HISTORY ============ -->
+  <section id="view-history" class="view">
+    <div class="toolbar card">
+      <label>搜尋 Search Suche <input id="searchInput" placeholder="merchant, note, category…"></label>
+      <label>付款人 Payer
+        <select id="filterPayer">
+          <option value="">全部 All Alle</option>
+          <option value="rose">🌸 Rose</option>
+          <option value="roger">🔵 Roger</option>
+          <option value="shared">🟢 共同 Shared</option>
+        </select>
+      </label>
+      <label>區塊 Bereich <select id="filterBereich"><option value="">全部 All Alle</option></select></label>
+      <label><input type="checkbox" id="filterMonthOnly" checked> 只看所選月份 Selected month only</label>
+    </div>
+    <div id="historyList"></div>
+  </section>
+
+  <!-- ============ SETTLEMENT ============ -->
+  <section id="view-settlement" class="view">
+    <div class="card">
+      <h3>🤝 共同支出分攤 · Shared-expense settlement · Abrechnung gemeinsamer Ausgaben</h3>
+      <p class="hint">規則：標記「共同」的支出兩人各半；個人支出不計；付款人為「共同」（共同帳戶付）不產生欠款。月份同儀表板選擇。<br>
+      Shared expenses split 50/50; personal excluded; paid-from-joint creates no debt. Month follows the dashboard picker.</p>
+      <div id="settlementBody"></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p>家庭預算 · Family Budget · Familienbudget — 資料存於 Firebase Firestore（設定後）或本機瀏覽器（Demo 模式）· Data in Firestore when configured, else local browser storage.</p>
+</footer>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
