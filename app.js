@@ -665,7 +665,7 @@ async function onSubmit(e) {
 
 // ---------- 收據辨識（自備端點）Receipt extraction (own backend) ----------
 async function extractReceipt() {
-  const endpoint = localStorage.getItem("familienbudget.endpoint") || "";
+  const endpoint = localStorage.getItem("familienbudget.endpoint") || "https://familienbudget-extract.wu1484741111.workers.dev";
   const hint = $("#extractHint");
   if (!state.photoDataUrl) { hint.textContent = "請先選照片 · Choose a photo first"; return; }
   if (!endpoint) {
@@ -761,7 +761,7 @@ async function init() {
     };
     reader.readAsDataURL(file);
   });
-  $("#endpointInput").value = localStorage.getItem("familienbudget.endpoint") || "";
+  $("#endpointInput").value = localStorage.getItem("familienbudget.endpoint") || "https://familienbudget-extract.wu1484741111.workers.dev";
   $("#saveEndpointBtn").onclick = () => {
     localStorage.setItem("familienbudget.endpoint", $("#endpointInput").value.trim());
     $("#extractHint").textContent = "端點已儲存 Endpoint saved";
