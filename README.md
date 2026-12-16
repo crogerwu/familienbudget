@@ -54,13 +54,16 @@ runs in a fully functional local demo mode.
 照片只在本機模式存 data URL；Firebase 模式**不**把照片存進 Firestore
 （文件大小限制），只存 `hasPhoto` 旗標——要雲端存照片請再加 Firebase Storage。
 
-Firestore 結構（每位登入者自己的資料）：
-- `users/{uid}/transactions/{autoId}` — 紀錄
-- `users/{uid}/budgets/{yyyy-mm}` — 該月預算（五區塊 × 分類金額）
+Firestore 結構（共用家庭 household）：
+- `users/{uid}` — 個人設定（屬於哪個家庭 householdId）
+- `households/{hid}` — 家庭成員 `members: [uid, ...]`
+- `households/{hid}/transactions/{autoId}` — 紀錄
+- `households/{hid}/budgets/{yyyy-mm}` — 該月預算（五區塊 × 分類金額）
 
-注意：目前是「一人一份資料」。Roger 和 Rose 若用不同 Google 帳號登入，
-會看到各自的資料；要共用同一份，兩人用同一個帳號登入即可，
-或之後再升級成 household 共用模型（規則與路徑需調整）。
+Roger 和 Rose 用**各自的** Google 帳號登入，共用同一份帳：
+第一人登入後按「🏠 建立家庭」，畫面會顯示邀請碼（就是家庭 ID）；
+第二人用自己的帳號登入、輸入邀請碼按「加入」，之後兩人看到、
+編輯的都是同一份資料，即時同步。邀請碼只給家人，不要公開。
 
 ## Firebase 設定（一次性，約 10 分鐘）
 
@@ -76,7 +79,9 @@ Firestore 結構（每位登入者自己的資料）：
 6. Firestore → **規則 Rules** 分頁 → 貼上本 repo 的 `firestore.rules` 內容 → 發布。
 7. Authentication → 設定 → **授權網域 Authorized domains** → 新增你的
    GitHub Pages 網域（例如 `crogerwu.github.io`），否則 Google 登入會被擋。
-8. 重新整理 App：右上角出現「Google 登入」，登入後資料即時同步到 Firestore。
+8. 重新整理 App：右上角出現「Google 登入」。第一人登入後按「🏠 建立家庭」，
+   把畫面上的邀請碼給 Rose；Rose 用自己的 Google 帳號登入、輸入邀請碼加入，
+   兩人即共用同一份帳、即時同步。
    Demo 模式的舊資料可用「匯出 JSON」→ 登入後「匯入 JSON」搬過去。
 
 ## GitHub Pages 部署 Deploy
@@ -91,4 +96,4 @@ Firestore 結構（每位登入者自己的資料）：
 ## 隱私 Privacy
 
 範例預算與範例紀錄都標示「Beispiel 範例」，不是真實財務資料。
-真實紀錄只存在你的 Firestore（規則限定本人讀寫）或本機瀏覽器。
+真實紀錄只存在你的 Firestore（規則限定家庭成員讀寫）或本機瀏覽器。

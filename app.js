@@ -139,6 +139,7 @@ const LS_KEY = "familienbudget.v1";
 const state = {
   mode: "local",            // "local" | "firebase"
   user: null,
+  householdId: null,        // shared household both partners join
   transactions: [],
   budgets: {},              // { "yyyy-mm": { bereich: { kategorie: amount } } }
   month: new Date().toISOString().slice(0, 7),
@@ -220,50 +221,93 @@ async function initFirebase() {
   const db = fsMod.getFirestore(app);
   state.fb = { auth, db, authMod, fsMod, unsubs: [] };
   state.mode = "firebase";
-  authMod.onAuthStateChanged(auth, (user) => {
+  authMod.onAuthStateChanged(auth, async (user) => {
     state.user = user;
+    state.householdId = null;
     state.fb.unsubs.forEach(u => u()); state.fb.unsubs = [];
     if (user) {
-      const txCol = fsMod.collection(db, "users", user.uid, "transactions");
-      const budCol = fsMod.collection(db, "users", user.uid, "budgets");
-      state.fb.unsubs.push(fsMod.onSnapshot(txCol, (snap) => {
-        state.transactions = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        renderAll();
-      }, (err) => banner("Firestore 讀取錯誤：" + err.message, false)));
-      state.fb.unsubs.push(fsMod.onSnapshot(budCol, (snap) => {
-        state.budgets = {};
-        snap.docs.forEach(d => { state.budgets[d.id] = d.data(); });
-        renderAll();
-      }));
+      try {
+        const prof = await fsMod.getDoc(fsMod.doc(db, "users", user.uid));
+        state.householdId = prof.exists() ? (prof.data().householdId || null) : null;
+      } catch (e) { banner("Firestore 讀取錯誤：" + e.message, false); }
+      if (state.householdId) subscribeHousehold();
+      else { state.transactions = []; state.budgets = {}; }
     } else {
       state.transactions = []; state.budgets = {};
     }
     renderAuth(); renderAll();
   });
 }
+
+// ---------- 共用家庭 Shared household ----------
+// Roger and Rose sign in with their own Google accounts but share one
+// household: households/{id}/transactions + budgets. The household id
+// doubles as the invite code the second partner pastes to join.
+function subscribeHousehold() {
+  const { db, fsMod } = state.fb;
+  state.fb.unsubs.forEach(u => u()); state.fb.unsubs = [];
+  const txCol = fsMod.collection(db, "households", state.householdId, "transactions");
+  const budCol = fsMod.collection(db, "households", state.householdId, "budgets");
+  state.fb.unsubs.push(fsMod.onSnapshot(txCol, (snap) => {
+    state.transactions = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    renderAll();
+  }, (err) => banner("Firestore 讀取錯誤：" + err.message, false)));
+  state.fb.unsubs.push(fsMod.onSnapshot(budCol, (snap) => {
+    state.budgets = {};
+    snap.docs.forEach(d => { state.budgets[d.id] = d.data(); });
+    renderAll();
+  }));
+}
+async function createHousehold() {
+  const { db, fsMod } = state.fb;
+  const ref = await fsMod.addDoc(fsMod.collection(db, "households"), {
+    members: [state.user.uid], createdBy: state.user.uid, createdAt: Date.now()
+  });
+  await fsMod.setDoc(fsMod.doc(db, "users", state.user.uid),
+    { householdId: ref.id, email: state.user.email || "" });
+  state.householdId = ref.id;
+  subscribeHousehold(); renderAuth(); renderAll();
+}
+async function joinHousehold(code) {
+  const { db, fsMod } = state.fb;
+  const hid = (code || "").trim();
+  if (!hid) { alert("請輸入邀請碼 · Please enter the invite code"); return; }
+  const ref = fsMod.doc(db, "households", hid);
+  const snap = await fsMod.getDoc(ref);
+  if (!snap.exists()) { alert("邀請碼不正確 · Invite code not found"); return; }
+  const members = snap.data().members || [];
+  if (!members.includes(state.user.uid)) {
+    await fsMod.updateDoc(ref, { members: [...members, state.user.uid] });
+  }
+  await fsMod.setDoc(fsMod.doc(db, "users", state.user.uid),
+    { householdId: hid, email: state.user.email || "" });
+  state.householdId = hid;
+  subscribeHousehold(); renderAuth(); renderAll();
+}
 async function fbSaveTx(tx) {
   const { db, fsMod } = state.fb;
   const { id, photo, ...rest } = tx; // 照片不存 Firestore（避免文件過大）；需要時改用 Firebase Storage
   const data = { ...rest, hasPhoto: !!photo, updatedAt: Date.now() };
   if (id && !id.startsWith("demo-") && !id.startsWith("local-")) {
-    await fsMod.setDoc(fsMod.doc(db, "users", state.user.uid, "transactions", id), data);
+    await fsMod.setDoc(fsMod.doc(db, "households", state.householdId, "transactions", id), data);
   } else {
-    await fsMod.addDoc(fsMod.collection(db, "users", state.user.uid, "transactions"), data);
+    await fsMod.addDoc(fsMod.collection(db, "households", state.householdId, "transactions"), data);
   }
 }
 async function fbDeleteTx(id) {
   const { db, fsMod } = state.fb;
-  await fsMod.deleteDoc(fsMod.doc(db, "users", state.user.uid, "transactions", id));
+  await fsMod.deleteDoc(fsMod.doc(db, "households", state.householdId, "transactions", id));
 }
 async function fbSaveBudgets(month) {
   const { db, fsMod } = state.fb;
-  await fsMod.setDoc(fsMod.doc(db, "users", state.user.uid, "budgets", month), state.budgets[month]);
+  await fsMod.setDoc(fsMod.doc(db, "households", state.householdId, "budgets", month), state.budgets[month]);
 }
 
 // ---------- CRUD（本機 / Firebase 共用介面）----------
 async function saveTx(tx) {
   if (state.mode === "firebase") {
     if (!state.user) { alert("請先用 Google 登入 · Please sign in first"); return false; }
+    if (!state.householdId) { alert("請先建立或加入家庭 · Create or join a household first"); return false; }
     await fbSaveTx(tx); // onSnapshot 會更新畫面
   } else {
     const i = state.transactions.findIndex(t => t.id === tx.id);
@@ -273,11 +317,11 @@ async function saveTx(tx) {
   return true;
 }
 async function deleteTx(id) {
-  if (state.mode === "firebase") { await fbDeleteTx(id); }
+  if (state.mode === "firebase") { if (state.householdId) await fbDeleteTx(id); }
   else { state.transactions = state.transactions.filter(t => t.id !== id); saveLocal(); renderAll(); }
 }
 async function persistBudgets() {
-  if (state.mode === "firebase") { if (state.user) await fbSaveBudgets(state.month); }
+  if (state.mode === "firebase") { if (state.user && state.householdId) await fbSaveBudgets(state.month); }
   else saveLocal();
 }
 
@@ -296,9 +340,28 @@ function banner(msg, ok) {
 function renderAuth() {
   const area = $("#authArea");
   if (state.mode === "local") { area.innerHTML = ""; return; }
-  if (state.user) {
+  if (state.user && state.householdId) {
     area.innerHTML = `<span class="auth-user">👤 ${esc(state.user.displayName || state.user.email)}</span>
+      <span class="auth-user" title="把邀請碼給家人，用自己的 Google 帳號登入後輸入即可加入同一份帳">🏠 邀請碼 Invite: <code>${esc(state.householdId)}</code></span>
+      <button class="auth-btn" id="copyInviteBtn">複製 Copy</button>
       <button class="auth-btn" id="signOutBtn">登出 Sign out</button>`;
+    $("#copyInviteBtn").onclick = async () => {
+      try { await navigator.clipboard.writeText(state.householdId); alert("邀請碼已複製 · Invite code copied"); }
+      catch { prompt("邀請碼 Invite code:", state.householdId); }
+    };
+    $("#signOutBtn").onclick = () => state.fb.authMod.signOut(state.fb.auth);
+  } else if (state.user) {
+    area.innerHTML = `<span class="auth-user">👤 ${esc(state.user.displayName || state.user.email)}</span>
+      <button class="auth-btn" id="createHouseholdBtn">🏠 建立家庭 Create household</button>
+      <input id="joinCode" type="text" placeholder="邀請碼 Invite code" style="max-width:150px">
+      <button class="auth-btn" id="joinHouseholdBtn">加入 Join</button>
+      <button class="auth-btn" id="signOutBtn">登出 Sign out</button>`;
+    $("#createHouseholdBtn").onclick = async () => {
+      try { await createHousehold(); } catch (e) { alert("建立失敗 Failed: " + e.message); }
+    };
+    $("#joinHouseholdBtn").onclick = async () => {
+      try { await joinHousehold($("#joinCode").value); } catch (e) { alert("加入失敗 Failed: " + e.message); }
+    };
     $("#signOutBtn").onclick = () => state.fb.authMod.signOut(state.fb.auth);
   } else {
     area.innerHTML = `<button class="auth-btn" id="signInBtn">🔐 Google 登入 Sign in</button>`;
