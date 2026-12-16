@@ -674,8 +674,12 @@ async function extractReceipt() {
   }
   hint.textContent = "辨識中… Extracting…";
   try {
+    const headers = { "Content-Type": "application/json" };
+    if (state.user && state.user.getIdToken) {
+      headers.Authorization = "Bearer " + await state.user.getIdToken();
+    }
     const res = await fetch(endpoint, {
-      method: "POST", headers: { "Content-Type": "application/json" },
+      method: "POST", headers,
       body: JSON.stringify({ imageDataUrl: state.photoDataUrl })
     });
     if (!res.ok) throw new Error("HTTP " + res.status);
