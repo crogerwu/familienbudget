@@ -14,12 +14,12 @@
 // ============================================================
 
 export const firebaseConfig = {
-  apiKey: "YOUR_FIREBASE_API_KEY",
-  authDomain: "YOUR_PROJECT.firebaseapp.com",
-  projectId: "YOUR_PROJECT_ID",
-  storageBucket: "YOUR_PROJECT.appspot.com",
-  messagingSenderId: "YOUR_SENDER_ID",
-  appId: "YOUR_APP_ID"
+  apiKey: "AIzaSyBcN0SeogKr6u3N3HHHokGfcisuC9Q52ZQ",
+  authDomain: "familienbudget-4e519.firebaseapp.com",
+  projectId: "familienbudget-4e519",
+  storageBucket: "familienbudget-4e519.firebasestorage.app",
+  messagingSenderId: "307685378130",
+  appId: "1:307685378130:web:77ecfbd689f095b32e778b"
 };
 
 export const isFirebaseConfigured = () =>
