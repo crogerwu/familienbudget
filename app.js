@@ -682,6 +682,7 @@ async function extractReceipt() {
       method: "POST", headers,
       body: JSON.stringify({ imageDataUrl: state.photoDataUrl })
     });
+    if (res.status === 401) throw new Error("請先在頁面上方用 Google 登入（白名單帳號）· Sign in first");
     if (!res.ok) throw new Error("HTTP " + res.status);
     const j = await res.json(); // {merchant,date,currency,amount,category,items:[{name,amount}]}
     if (j.merchant) $("#f-merchant").value = j.merchant;
