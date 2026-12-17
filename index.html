@@ -53,6 +53,7 @@
         <button data-period="day">日 Day Tag</button>
         <button data-period="week">週 Week Woche</button>
         <button data-period="month" class="active">月 Month Monat</button>
+        <button data-period="quarter">季 Quarter Quartal</button>
         <button data-period="year">年 Year Jahr</button>
       </div>
       <label>基準日 Anchor Stichtag <input type="date" id="anchorDate"></label>
@@ -65,6 +66,10 @@
       <h3>樞紐表 Pivot Table · Pivottabelle <small>（分類 × 付款人，EUR）</small></h3>
       <div class="table-wrap"><table id="pivotTable" class="data-table"></table></div>
     </div>
+    <div class="card"><h3>跨度比對 Span Comparison · Zeitraumvergleich <small>（本期 vs 上期，EUR）</small></h3>
+      <div class="table-wrap"><table id="compareTable" class="data-table"></table></div></div>
+    <div class="card"><h3>日週月季年累計 Cumulative · Kumuliert <small>（累計開銷 / 日進預算 €86）</small></h3>
+      <div class="table-wrap"><table id="spanTable" class="data-table"></table></div></div>
     <div id="legacySections"></div>
   </section>
 
@@ -193,6 +198,6 @@
   <p>家庭預算 · Family Budget · Familienbudget — 資料存於 Firebase Firestore（設定後）或本機瀏覽器（Demo 模式）· Data in Firestore when configured, else local browser storage.</p>
 </footer>
 
-<script type="module" src="app.js?v=4"></script>
+<script type="module" src="app.js?v=5"></script>
 </body>
 </html>

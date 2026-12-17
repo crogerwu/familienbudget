@@ -120,6 +120,7 @@ export function periodRange(period, anchorStr) {
     const sun = new Date(mon); sun.setDate(mon.getDate() + 6);
     return [fmt(mon), fmt(sun)];
   }
+  if (period === "quarter") { const q = Math.floor(a.getMonth() / 3); return [fmt(new Date(a.getFullYear(), q * 3, 1)), fmt(new Date(a.getFullYear(), q * 3 + 3, 0))]; }
   if (period === "year") return [anchorStr.slice(0, 4) + "-01-01", anchorStr.slice(0, 4) + "-12-31"];
   const y = a.getFullYear(), m = a.getMonth();
   return [fmt(new Date(y, m, 1)), fmt(new Date(y, m + 1, 0))];
@@ -461,8 +462,9 @@ function renderStats() {
 
   // 趨勢：依期間切桶 buckets by day (day/week/month) or month (year)
   const buckets = [];
-  if (state.period === "year") {
-    for (let m = 1; m <= 12; m++) buckets.push(anchor.slice(0, 4) + "-" + String(m).padStart(2, "0"));
+  if (state.period === "year" || state.period === "quarter") {
+    const m0 = state.period === "year" ? 1 : Math.floor(new Date(anchor + "T12:00:00").getMonth() / 3) * 3 + 1;
+    for (let m = m0; m < m0 + (state.period === "year" ? 12 : 3); m++) buckets.push(anchor.slice(0, 4) + "-" + String(m).padStart(2, "0"));
   } else {
     const cur = new Date(range[0] + "T12:00:00"), end = new Date(range[1] + "T12:00:00");
     while (cur <= end) { buckets.push(cur.toISOString().slice(0, 10)); cur.setDate(cur.getDate() + 1); }
@@ -476,7 +478,7 @@ function renderStats() {
         label: LEGACY_LABEL[g], borderColor: BLUES[i * 2], backgroundColor: BLUES[i * 2] + "33",
         fill: true, tension: 0.3,
         data: buckets.map(b => round2(inP
-          .filter(t => t.legacy === g && (state.period === "year" ? t.date.startsWith(b) : t.date === b))
+          .filter(t => t.legacy === g && ((state.period === "year" || state.period === "quarter") ? t.date.startsWith(b) : t.date === b))
           .reduce((s, t) => s + Number(t.amount || 0), 0)))
       }))
     },
@@ -499,6 +501,23 @@ function renderStats() {
       `<td><strong>${fmtEUR(LEGACY_GROUPS.reduce((s, g) => s + pivot[g][p], 0))}</strong></td>`).join("")}
       <td><strong>${fmtEUR(LEGACY_GROUPS.reduce((s, g) => s + totals[g], 0))}</strong></td></tr>`;
 
+  const prevAnchor = (() => { const d = new Date(range[0] + "T12:00:00"); d.setDate(d.getDate() - 1); return d.toISOString().slice(0, 10); })();
+  const prevRange = periodRange(state.period, prevAnchor);
+  const prevTotals = legacyTotals(state.transactions, prevRange);
+  const pct = (cur, prev) => prev === 0 ? (cur === 0 ? "—" : "新增") : ((cur - prev) / prev * 100).toFixed(1) + "%";
+  $("#compareTable").innerHTML = `<tr><th>分類</th><th>本期 ${range[0]}~${range[1]}</th><th>上期 ${prevRange[0]}~${prevRange[1]}</th><th>差額</th><th>變化</th></tr>` +
+    LEGACY_GROUPS.map(g => `<tr><td>${LEGACY_LABEL[g]}</td><td>${fmtEUR(totals[g])}</td><td>${fmtEUR(prevTotals[g])}</td><td>${fmtEUR(round2(totals[g]-prevTotals[g]))}</td><td>${pct(totals[g], prevTotals[g])}</td></tr>`).join("") +
+    (() => { const c = LEGACY_GROUPS.reduce((s,g)=>s+totals[g],0), p = LEGACY_GROUPS.reduce((s,g)=>s+prevTotals[g],0);
+      return `<tr><td><strong>合計</strong></td><td><strong>${fmtEUR(c)}</strong></td><td><strong>${fmtEUR(p)}</strong></td><td><strong>${fmtEUR(round2(c-p))}</strong></td><td><strong>${pct(c,p)}</strong></td></tr>`; })();
+  const DAILY = 86;
+  $("#spanTable").innerHTML = `<tr><th>跨度</th><th>累計開銷</th><th>日進預算累計</th><th>%</th></tr>` +
+    [["本日","day"],["本週","week"],["本月","month"],["本季","quarter"],["本年","year"]].map(([label,p]) => {
+      const r = periodRange(p, anchor);
+      const elapsed = Math.round((new Date(anchor+"T12:00:00") - new Date(r[0]+"T12:00:00")) / 86400000) + 1;
+      const sum = LEGACY_GROUPS.reduce((s,g)=>s+legacyTotals(state.transactions, r)[g],0);
+      const budget = DAILY * elapsed;
+      return `<tr><td>${label} ${r[0]}~${r[1]}</td><td>${fmtEUR(sum)}</td><td>${fmtEUR(budget)}</td><td>${(sum/budget*100).toFixed(1)}%</td></tr>`;
+    }).join("");
   // 可摺疊分類 → 項目明細 collapsible sections drilling to records
   $("#legacySections").innerHTML = LEGACY_GROUPS.map(g => {
     const rows = inP.filter(t => t.legacy === g).sort((a, b) => b.date.localeCompare(a.date));
