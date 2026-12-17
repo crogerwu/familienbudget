@@ -149,6 +149,38 @@
       </div>
     </form>
 
+
+    <div class="card settings-card">
+      <h3>🔁 固定項目 · Recurring · Wiederkehrende Posten</h3>
+      <p class="hint">房租、保險、電信等固定 SEPA，或薪水、Kindergeld：建一次，每月到扣款日自動產生一筆紀錄（不用看銀行明細）。當月那筆刪掉不會自己長回來；金額變了就改這裡，之後月份照新金額。<br>
+      Set up once; a record is created automatically each month on the debit day.</p>
+      <form id="recurringForm">
+        <div class="form-grid">
+          <label>名稱 Name *<input id="r-name" required placeholder="房租 Miete, 保險 Versicherung…"></label>
+          <label>金額 Amount Betrag € *<input id="r-amount" type="number" step="0.01" min="0" required placeholder="0.00"></label>
+          <label>每月幾號 Day of month *<input id="r-day" type="number" min="1" max="31" required placeholder="1"></label>
+          <label>開始月份 Start month *<input id="r-start" type="month" required></label>
+          <label>預算區塊 Bereich<select id="r-bereich"></select></label>
+          <label>預算分類 Kategorie<select id="r-kategorie"></select></label>
+          <label>付款人 Payer Zahler
+            <select id="r-payer">
+              <option value="shared" selected>🟢 共同 Shared Gemeinsam</option>
+              <option value="roger">🔵 Roger</option>
+              <option value="rose">🌸 Rose</option>
+            </select></label>
+          <label>分攤 Split Aufteilung
+            <select id="r-split">
+              <option value="shared" selected>共同 Shared Gemeinsam (50/50)</option>
+              <option value="personal">個人 Personal Persönlich</option>
+            </select></label>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="primary-btn">🔁 新增固定項目 Add recurring</button>
+        </div>
+      </form>
+      <div id="recurringList"></div>
+    </div>
+
     <div class="card settings-card">
       <h3>⚙️ 設定 Settings Einstellungen</h3>
       <label class="full">收據辨識端點 Extraction endpoint (optional)
@@ -198,6 +230,6 @@
   <p>家庭預算 · Family Budget · Familienbudget — 資料存於 Firebase Firestore（設定後）或本機瀏覽器（Demo 模式）· Data in Firestore when configured, else local browser storage.</p>
 </footer>
 
-<script type="module" src="app.js?v=5"></script>
+<script type="module" src="app.js?v=6"></script>
 </body>
 </html>

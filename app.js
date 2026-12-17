@@ -135,6 +135,32 @@ export function legacyTotals(transactions, range) {
   return t;
 }
 
+/** 固定項目：算出到今天為止應產生、還沒產生的月份（純函數，可測）。
+ *  Recurring templates -> due monthly instances not yet generated.
+ *  扣款日超過當月天數時用當月最後一天；本月還沒到扣款日不先產生。 */
+export function recurringDue(tpl, todayStr) {
+  if (!tpl || tpl.active === false) return [];
+  const todayMonth = todayStr.slice(0, 7);
+  const start = tpl.startMonth || todayMonth;
+  const nextMonth = (m) => {
+    const [y, mo] = m.split("-").map(Number);
+    return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, "0")}`;
+  };
+  let m = start;
+  if (tpl.lastGeneratedMonth && tpl.lastGeneratedMonth >= m) m = nextMonth(tpl.lastGeneratedMonth);
+  const out = [];
+  while (m <= todayMonth) {
+    const [y, mo] = m.split("-").map(Number);
+    const lastDay = new Date(y, mo, 0).getDate();
+    const day = Math.min(Math.max(1, Number(tpl.day) || 1), lastDay);
+    const date = `${m}-${String(day).padStart(2, "0")}`;
+    if (date > todayStr) break;
+    out.push({ month: m, date });
+    m = nextMonth(m);
+  }
+  return out;
+}
+
 // ---------- 狀態 State ----------
 const LS_KEY = "familienbudget.v1";
 const state = {
@@ -143,6 +169,8 @@ const state = {
   householdId: null,        // shared household both partners join
   transactions: [],
   budgets: {},              // { "yyyy-mm": { bereich: { kategorie: amount } } }
+  recurring: [],            // 固定項目範本 recurring templates (SEPA 等)
+  _generating: false,
   month: new Date().toISOString().slice(0, 7),
   period: "month",
   charts: {},
@@ -181,21 +209,23 @@ function loadLocal() {
       const data = JSON.parse(raw);
       state.transactions = data.transactions || [];
       state.budgets = data.budgets || {};
+      state.recurring = data.recurring || [];
       return;
     }
   } catch (e) { /* fall through to seed */ }
   state.transactions = seedDemo();
   state.budgets = {};
+  state.recurring = [];
   saveLocal();
 }
 function saveLocal() {
   if (state.mode !== "local") return;
   // 照片 data URL 可能很大；localStorage 超額時退而求其次不存照片
   try {
-    localStorage.setItem(LS_KEY, JSON.stringify({ transactions: state.transactions, budgets: state.budgets }));
+    localStorage.setItem(LS_KEY, JSON.stringify({ transactions: state.transactions, budgets: state.budgets, recurring: state.recurring }));
   } catch (e) {
     const slim = state.transactions.map(t => ({ ...t, photo: "" }));
-    localStorage.setItem(LS_KEY, JSON.stringify({ transactions: slim, budgets: state.budgets }));
+    localStorage.setItem(LS_KEY, JSON.stringify({ transactions: slim, budgets: state.budgets, recurring: state.recurring }));
   }
 }
 function budgetsFor(month) {
@@ -232,9 +262,9 @@ async function initFirebase() {
         state.householdId = prof.exists() ? (prof.data().householdId || null) : null;
       } catch (e) { banner("Firestore 讀取錯誤：" + e.message, false); }
       if (state.householdId) subscribeHousehold();
-      else { state.transactions = []; state.budgets = {}; }
+      else { state.transactions = []; state.budgets = {}; state.recurring = []; }
     } else {
-      state.transactions = []; state.budgets = {};
+      state.transactions = []; state.budgets = {}; state.recurring = [];
     }
     renderAuth(); renderAll();
   });
@@ -249,14 +279,22 @@ function subscribeHousehold() {
   state.fb.unsubs.forEach(u => u()); state.fb.unsubs = [];
   const txCol = fsMod.collection(db, "households", state.householdId, "transactions");
   const budCol = fsMod.collection(db, "households", state.householdId, "budgets");
+  state._txLoaded = false; state._budLoaded = false;
   state.fb.unsubs.push(fsMod.onSnapshot(txCol, (snap) => {
     state.transactions = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-    renderAll();
+    state._txLoaded = true;
+    renderAll(); maybeGenerateRecurring();
   }, (err) => banner("Firestore 讀取錯誤：" + err.message, false)));
   state.fb.unsubs.push(fsMod.onSnapshot(budCol, (snap) => {
     state.budgets = {};
-    snap.docs.forEach(d => { state.budgets[d.id] = d.data(); });
-    renderAll();
+    state.recurring = [];
+    snap.docs.forEach(d => {
+      // 固定項目範本存在 budgets 集合的 _recurring 文件（沿用現有權限規則，不需改規則）
+      if (d.id === "_recurring") state.recurring = d.data().items || [];
+      else state.budgets[d.id] = d.data();
+    });
+    state._budLoaded = true;
+    renderAll(); maybeGenerateRecurring();
   }));
 }
 async function createHousehold() {
@@ -324,6 +362,48 @@ async function deleteTx(id) {
 async function persistBudgets() {
   if (state.mode === "firebase") { if (state.user && state.householdId) await fbSaveBudgets(state.month); }
   else saveLocal();
+}
+
+async function persistRecurring() {
+  if (state.mode === "firebase") {
+    if (!state.user || !state.householdId) return;
+    const { db, fsMod } = state.fb;
+    await fsMod.setDoc(fsMod.doc(db, "households", state.householdId, "budgets", "_recurring"),
+      { items: state.recurring });
+  } else saveLocal();
+}
+/** 每月到扣款日自動產生固定項目紀錄。產生過的月份記在範本上，
+ *  所以當月紀錄被刪掉也不會重生；紀錄 id 固定，重跑不會重複。 */
+async function maybeGenerateRecurring() {
+  if (state._generating) return;
+  if (state.mode === "firebase" && (!state.householdId || !state._txLoaded || !state._budLoaded)) return;
+  const today = new Date().toISOString().slice(0, 10);
+  const jobs = [];
+  for (const tpl of state.recurring) {
+    for (const due of recurringDue(tpl, today)) jobs.push({ tpl, ...due });
+  }
+  if (!jobs.length) return;
+  state._generating = true;
+  try {
+    for (const { tpl, month, date } of jobs) {
+      const id = `rec-${tpl.id}-${month}`;
+      if (!state.transactions.some(t => t.id === id)) {
+        await saveTx({
+          id, merchant: tpl.name, date, amount: round2(tpl.amount), currency: "EUR",
+          bereich: tpl.bereich, kategorie: tpl.kategorie,
+          legacy: LEGACY_SUGGEST[tpl.kategorie] || "住",
+          payer: tpl.payer || "shared", split: tpl.split || "shared",
+          note: "🔁 固定項目自動產生 · recurring", items: [], photo: "",
+          demo: false, recurringId: tpl.id
+        });
+      }
+      if (!tpl.lastGeneratedMonth || month > tpl.lastGeneratedMonth) tpl.lastGeneratedMonth = month;
+    }
+    await persistRecurring();
+    renderAll();
+  } catch (e) {
+    banner("固定項目自動產生失敗：" + e.message, false);
+  } finally { state._generating = false; }
 }
 
 // ---------- 小工具 UI helpers ----------
@@ -541,7 +621,7 @@ function recordHtml(t) {
       <div class="meta">${esc(t.date)} · ${PAYERS[t.payer]?.label || esc(t.payer)} ·
         ${t.split === "shared" ? "共同 Shared" : "個人 Personal"} ·
         <span class="badge">${esc(t.bereich)} / ${esc(t.kategorie)}</span>
-        <span class="badge">${esc(t.legacy || "")}</span>
+        <span class="badge">${esc(t.legacy || "")}</span>${t.recurringId ? ' <span class="badge">🔁 固定</span>' : ""}
         ${t.note ? "<br>" + esc(t.note) : ""}${items ? "<br>" + items : ""}</div>
     </div>
     <div class="amount">${fmtAmt(t.amount, t.currency || "EUR")}</div>
@@ -738,9 +818,38 @@ function applyTheme(theme) {
   $("#themeToggle").textContent = theme === "dark" ? "☀️" : "🌙";
   localStorage.setItem("familienbudget.theme", theme);
 }
+function renderRecurring() {
+  const el = $("#recurringList");
+  if (!el) return;
+  if (!state.recurring.length) {
+    el.innerHTML = '<p class="empty">尚無固定項目 · No recurring items yet</p>';
+    return;
+  }
+  el.innerHTML = state.recurring.map(t => `
+    <div class="record ${PAYERS[t.payer]?.cls || "shared"}">
+      <div class="grow">
+        <div class="merchant">${esc(t.name)} ${t.active === false ? '<span class="badge demo">已暫停 paused</span>' : ""}</div>
+        <div class="meta">每月 ${esc(t.day)} 號 · ${esc(t.startMonth)} 起 · ${PAYERS[t.payer]?.label || esc(t.payer)} ·
+          ${t.split === "personal" ? "個人 Personal" : "共同 Shared"} ·
+          <span class="badge">${esc(t.bereich)} / ${esc(t.kategorie)}</span></div>
+      </div>
+      <div class="amount">${fmtEUR(t.amount)}</div>
+      <button class="small-btn rec-toggle" data-id="${esc(t.id)}" title="暫停/恢復 Pause/Resume">${t.active === false ? "▶️" : "⏸️"}</button>
+      <button class="small-btn rec-del" data-id="${esc(t.id)}" title="刪除範本 Delete template">🗑️</button>
+    </div>`).join("");
+  el.querySelectorAll(".rec-toggle").forEach(b => b.onclick = async () => {
+    const t = state.recurring.find(x => x.id === b.dataset.id);
+    if (t) { t.active = t.active === false ? true : false; await persistRecurring(); renderAll(); maybeGenerateRecurring(); }
+  });
+  el.querySelectorAll(".rec-del").forEach(b => b.onclick = async () => {
+    if (!confirm("刪除這個固定項目範本？已產生的紀錄會保留。Delete template? Generated records stay.")) return;
+    state.recurring = state.recurring.filter(x => x.id !== b.dataset.id);
+    await persistRecurring(); renderAll();
+  });
+}
 function renderAll() {
   if (typeof document === "undefined") return;
-  renderDashboard(); renderStats(); renderHistory(); renderSettlement();
+  renderDashboard(); renderStats(); renderHistory(); renderSettlement(); renderRecurring();
 }
 
 // ---------- 初始化 Init ----------
@@ -756,6 +865,34 @@ async function init() {
   $("#filterBereich").innerHTML = '<option value="">全部 All Alle</option>' +
     BEREICHE.map(b => `<option value="${b}">${b}</option>`).join("");
   $("#f-legacy").innerHTML = LEGACY_GROUPS.map(g => `<option value="${g}">${LEGACY_LABEL[g]}</option>`).join("");
+  $("#r-bereich").innerHTML = BEREICHE.map(b => `<option value="${b}">${b} ${BEREICH_ZH[b]}</option>`).join("");
+  $("#r-bereich").value = "Rechnungen";
+  const fillRecurringCats = () => {
+    $("#r-kategorie").innerHTML = CATEGORIES[$("#r-bereich").value].map(k => `<option>${esc(k)}</option>`).join("");
+  };
+  fillRecurringCats();
+  $("#r-bereich").onchange = fillRecurringCats;
+  $("#r-start").value = state.month;
+  $("#recurringForm").onsubmit = async (e) => {
+    e.preventDefault();
+    if (state.mode === "firebase" && (!state.user || !state.householdId || !state._budLoaded)) {
+      alert("請先登入並加入家庭，等資料載入完成 · Sign in, join the household, wait for data to load"); return;
+    }
+    state.recurring.push({
+      id: "r" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+      name: $("#r-name").value.trim(),
+      amount: round2(Number($("#r-amount").value)),
+      day: Math.min(31, Math.max(1, Number($("#r-day").value) || 1)),
+      startMonth: $("#r-start").value || state.month,
+      bereich: $("#r-bereich").value, kategorie: $("#r-kategorie").value,
+      payer: $("#r-payer").value, split: $("#r-split").value,
+      active: true, lastGeneratedMonth: ""
+    });
+    await persistRecurring();
+    e.target.reset(); $("#r-bereich").value = "Rechnungen"; fillRecurringCats();
+    $("#r-start").value = state.month;
+    renderAll(); maybeGenerateRecurring();
+  };
   resetForm();
 
   document.querySelectorAll(".tab").forEach(t => t.onclick = () => switchView(t.dataset.view));
@@ -799,7 +936,7 @@ async function init() {
   };
   $("#exportBtn").onclick = () => {
     const blob = new Blob([JSON.stringify(
-      { transactions: state.transactions, budgets: state.budgets }, null, 2)],
+      { transactions: state.transactions, budgets: state.budgets, recurring: state.recurring }, null, 2)],
       { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -812,14 +949,23 @@ async function init() {
       const data = JSON.parse(await file.text());
       if (state.mode === "firebase") {
         if (!state.user) { alert("請先登入 Sign in first"); return; }
-        for (const t of data.transactions || []) await fbSaveTx({ ...t, id: "" });
-        state.budgets = { ...state.budgets, ...(data.budgets || {}) };
-        for (const m of Object.keys(data.budgets || {})) {
+        for (const t of data.transactions || []) await fbSaveTx({ ...t, id: t.recurringId ? t.id : "" });
+        const importedBudgets = { ...(data.budgets || {}) };
+        if (importedBudgets._recurring) {
+          state.recurring = importedBudgets._recurring.items || state.recurring;
+          delete importedBudgets._recurring;
+        }
+        if (Array.isArray(data.recurring)) state.recurring = data.recurring;
+        state.budgets = { ...state.budgets, ...importedBudgets };
+        for (const m of Object.keys(importedBudgets)) {
           state.month = m; await fbSaveBudgets(m);
         }
+        await persistRecurring();
       } else {
         state.transactions = data.transactions || [];
         state.budgets = data.budgets || {};
+        state.recurring = data.recurring || data.budgets?._recurring?.items || [];
+        delete state.budgets._recurring;
         saveLocal(); renderAll();
       }
       alert("匯入完成 Import done");
@@ -842,6 +988,7 @@ async function init() {
   }
   renderAuth();
   renderAll();
+  if (state.mode === "local") maybeGenerateRecurring();
 }
 
 if (typeof document !== "undefined") {
