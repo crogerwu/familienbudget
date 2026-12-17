@@ -43,18 +43,50 @@ function json(obj, status, origin) {
   });
 }
 
+// 本機驗證 Firebase ID token（JWT 簽章），不用 identitytoolkit lookup：
+// Firebase Web API key 若有網站來源限制，Worker 從伺服器端呼叫 lookup 會被擋，造成已登入仍 401。
+const FIREBASE_PROJECT = "familienbudget-4e519";
+let jwksCache = null;
+async function getJwks() {
+  if (jwksCache && jwksCache.exp > Date.now()) return jwksCache.keys;
+  const res = await fetch("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com");
+  const data = await res.json();
+  jwksCache = { keys: data.keys || [], exp: Date.now() + 3600_000 };
+  return jwksCache.keys;
+}
+function b64urlToBytes(str) {
+  str = str.replace(/-/g, "+").replace(/_/g, "/");
+  while (str.length % 4) str += "=";
+  const bin = atob(str);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
 async function verifyUser(request) {
   const auth = request.headers.get("Authorization") || "";
   const idToken = auth.replace(/^Bearer\s+/i, "");
-  if (!idToken) return null;
-  const res = await fetch(
-    `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${FIREBASE_API_KEY}`,
-    { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ idToken }) });
-  if (!res.ok) return null;
-  const data = await res.json();
-  const email = data.users && data.users[0] && data.users[0].email;
-  return email && ALLOWED_EMAILS.includes(email.toLowerCase()) ? email : null;
+  if (!idToken) return { error: "no_token" };
+  const parts = idToken.split(".");
+  if (parts.length !== 3) return { error: "bad_token" };
+  let header, payload;
+  try {
+    header = JSON.parse(new TextDecoder().decode(b64urlToBytes(parts[0])));
+    payload = JSON.parse(new TextDecoder().decode(b64urlToBytes(parts[1])));
+  } catch { return { error: "bad_token" }; }
+  if (payload.aud !== FIREBASE_PROJECT ||
+      payload.iss !== "https://securetoken.google.com/" + FIREBASE_PROJECT)
+    return { error: "wrong_project" };
+  if (!payload.exp || payload.exp * 1000 < Date.now()) return { error: "token_expired" };
+  const jwk = (await getJwks()).find(k => k.kid === header.kid);
+  if (!jwk) return { error: "unknown_key" };
+  const key = await crypto.subtle.importKey("jwk", jwk,
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+  const ok = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key,
+    b64urlToBytes(parts[2]), new TextEncoder().encode(parts[0] + "." + parts[1]));
+  if (!ok) return { error: "bad_signature" };
+  const email = (payload.email || "").toLowerCase();
+  if (!ALLOWED_EMAILS.includes(email)) return { error: "not_allowlisted", email };
+  return { email };
 }
 
 export default {
@@ -64,8 +96,8 @@ export default {
     if (request.method !== "POST") return json({ error: "POST only" }, 405, origin);
     if (!env.GEMINI_API_KEY) return json({ error: "GEMINI_API_KEY secret not set" }, 500, origin);
 
-    const email = await verifyUser(request);
-    if (!email) return json({ error: "unauthorized" }, 401, origin);
+    const authResult = await verifyUser(request);
+    if (!authResult.email) return json({ error: "unauthorized", reason: authResult.error }, 401, origin);
 
     let body;
     try { body = await request.json(); } catch { return json({ error: "bad json" }, 400, origin); }
