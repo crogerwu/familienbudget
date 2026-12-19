@@ -786,7 +786,7 @@ async function extractReceipt() {
       try { reason = (await res.json()).reason || ""; } catch {}
       throw new Error("登入驗證失敗（" + (reason || "401") + "）· Auth failed: " + reason);
     }
-    if (!res.ok) throw new Error("HTTP " + res.status);
+    if (!res.ok) { let detail = ""; try { const j = await res.json(); detail = j.detail || j.error || j.reason || ""; } catch {} throw new Error("HTTP " + res.status + (detail ? ": " + String(detail).slice(0, 200) : "")); }
     const j = await res.json(); // {merchant,date,currency,amount,category,items:[{name,amount}]}
     if (j.merchant) $("#f-merchant").value = j.merchant;
     if (j.date) $("#f-date").value = j.date;
